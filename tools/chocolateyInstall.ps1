@@ -1,8 +1,8 @@
 $packageArgs = @{
   packageName    = "$env:ChocolateyPackageName"
   unzipLocation  = "$(Split-Path -parent $MyInvocation.MyCommand.Definition)"
-  url64bit       = 'https://github.com/roadrunner-server/roadrunner/releases/download/v3.2.0/roadrunner-3.2.0-windows-amd64.zip'
-  checksum64     = '6dac5434bfe3b58cc1da9fd9a4e1c0b1ef4fbe67fb4a32b6b7971803be430ce35958a83bc9c935a40e3a5dea817d41cc0cb5784533c236b5cb743074be8681fb'
+  url64bit       = 'https://github.com/roadrunner-server/roadrunner/releases/download/v3.3.0/roadrunner-3.3.0-windows-amd64.zip'
+  checksum64     = '1604ce2d111e0ed55575353e99df8ed7a2b8e217d9e8af3ef8c0e1ebf9aaddf72adf090fa41501d628348e54e7c56115871479b9a2092ac118d259094f6a1d4a'
   checksumType64 = 'sha512'
 }
 
