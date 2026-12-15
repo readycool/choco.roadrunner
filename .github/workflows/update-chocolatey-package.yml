@@ -1,0 +1,107 @@
+# Generic Chocolatey package updater workflow.
+#
+# Scheduled runs poll upstream every hour at :16 past the hour. While the repository variable
+# AUTO_PUBLISH is unset (or not "true"), scheduled runs are dry runs: they
+# update/pack/test the package and upload the .nupkg as an artifact, but do not
+# commit, tag, push to git, or push to Chocolatey.
+#
+# Manual runs can:
+#   - dry-run the latest new version (defaults)
+#   - smoke-test an existing version (smoke_test=true + version=...)
+#   - publish for real (publish=true; requires CHOCO_API_KEY secret)
+#   - later, set repository variable AUTO_PUBLISH=true for automatic scheduled publishing.
+# Manual workflow_dispatch runs with publish=false remain dry runs even when
+# AUTO_PUBLISH is true; only scheduled runs use AUTO_PUBLISH.
+
+name: Update Chocolatey package
+
+on:
+  # Polling is needed because an upstream repository cannot directly trigger
+  # a workflow in this repository. Public-repository Actions minutes are free.
+  schedule:
+    - cron: '16 * * * *'
+  # Manual trigger for first tests, smoke tests, and publishing a prepared version.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional upstream version or tag (e.g. 1.2.3 or tool-v1.2.3). Leave empty to detect the latest release.'
+        required: false
+        type: string
+      publish:
+        description: 'Commit/tag/push git and choco push. Leave false for a dry run.'
+        required: false
+        default: false
+        type: boolean
+      smoke_test:
+        description: 'Dry-run test an already existing version (never publishes). Requires version.'
+        required: false
+        default: false
+        type: boolean
+
+# Needed so the workflow can push the version commit and tag to master.
+permissions:
+  contents: write
+
+# Never run two updater workflows at the same time for this repository.
+concurrency:
+  group: update-chocolatey-package
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      # fetch-depth: 0 downloads all tags so the existing-tag check is accurate.
+      # persist-credentials keeps the token available for the later git push.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      # Quick environment diagnostics in the run log.
+      - name: Check Chocolatey and PowerShell
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          choco --version
+
+      # Main script: detect -> verify/download -> update files -> choco pack ->
+      # local choco install -> version command check -> optional git/choco push.
+      - name: Update, pack, test, and optionally publish
+        shell: pwsh
+        env:
+          # GitHub automatically masks secret values in logs. These env vars are
+          # scoped to this step only; the script also removes them from the
+          # environment before running the downloaded upstream executable.
+          GITHUB_TOKEN: ${{ github.token }}
+          CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
+          # Optional manual input values.
+          TARGET_VERSION: ${{ inputs.version }}
+          # Effective publish flag:
+          #   - manual run: use the publish input (default false)
+          #   - scheduled run: publish only if repository variable AUTO_PUBLISH == 'true'
+          PUBLISH: ${{ inputs.publish || (github.event_name == 'schedule' && vars.AUTO_PUBLISH == 'true') }}
+          SMOKE_TEST: ${{ inputs.smoke_test || false }}
+        run: |
+          $publish = $env:PUBLISH -eq 'true'
+          $smokeTest = $env:SMOKE_TEST -eq 'true'
+          if ($publish -and $smokeTest) { throw 'smoke_test cannot be combined with publish.' }
+          if ($smokeTest -and [string]::IsNullOrWhiteSpace($env:TARGET_VERSION)) { throw 'smoke_test requires the version input.' }
+          ./scripts/update-chocolatey-package.ps1 `
+            -ConfigPath .github/choco-package.json `
+            -Version $env:TARGET_VERSION `
+            -Publish:$publish `
+            -SmokeTest:$smokeTest
+
+      # Keep the packed .nupkg (if one was created) for inspection/download from
+      # the workflow run, even if a later step failed.
+      - name: Upload built package
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: chocolatey-nupkg-${{ github.run_id }}-${{ github.run_attempt }}
+          path: '*.nupkg'
+          if-no-files-found: ignore
+          retention-days: 14
